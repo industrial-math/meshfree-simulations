@@ -122,8 +122,8 @@ now measured in isolation.
 Lagrangian particles, § 1), N_y = N_x / 20. Density averaged over y in bins of width 1/N_x (`sod2d.jl`).
 Runs: 200 × 10 locally; 400 × 20 and 800 × 40 on the cluster (jobs 25073617–25073626, CPU backend, 16 cores of GPU nodes,
 HyperCloud 0.6.0 / HyperCloudCore 0.8.0 in the cluster's `env_headless`; the 100 × 5 smoke test 25072955 matches the
-local run to all printed digits). 25073624 (EPD2 Lagrangian 800 × 40) was preempted twice on `gpuidle`; its rerun
-25091357 (CPU partition) is pending.
+local run to all printed digits). 25073624 (EPD2 Lagrangian 800 × 40) was preempted twice on `gpuidle` and rerun as
+25091357 (CPU partition, 32 cores, 2 h 28 min).
 
 ![2-D profiles](img/sod2d_profiles.png)
 
@@ -137,17 +137,18 @@ is used by `bgk_vortex.jl`, whose error was already known to be the model's.)
 | 2-D, x-binned | contact width 200 / 400 / 800 | shock x 200 / 400 / 800 | plateau ρ between contact and shock, 400 |
 |---|---|---|---|
 | EPD2 static | 0.065 / 0.030 / 0.021 | 0.340 / 0.334 / 0.331 | flat |
-| EPD2 Lagrangian | **0.150 / 0.135** / (pending) | 0.375 / 0.354 / (pending) | ramp, no plateau |
+| EPD2 Lagrangian | **0.150 / 0.135 / 0.072** | 0.375 / 0.354 / 0.339 | ramp, no plateau |
 | EPD2 Lagrangian + ALE flux patch | 0.050 / 0.035 / 0.020 | 0.352 / 0.353 / 0.352 | flat |
 | VK static | 0.035 / 0.018 / – | 0.332 / 0.331 / – | flat |
 | VK Lagrangian | 0.060 / 0.037 / 0.022 | 0.347 / 0.348 / 0.346 | flat |
 | VK Lagrangian + ALE flux patch | 0.025 / 0.015 / – | 0.354 / 0.353 / – | flat |
 
 The 1-D findings hold in 2-D:
-- EPD2 on Lagrangian particles smears the contact (width 0.135 at 400 × 20 vs 0.030 static, 4.5×), VK much less
-  (2×); with the per-velocity flux the Lagrangian contact is as sharp as the static one (0.035 / 0.020 at 400 / 800).
-- Every Lagrangian shock is ahead of the static one by 0.015 … 0.022, constant in N for the patched runs (0.352 … 0.353);
-  the patched runs are the farthest ahead, as in 1-D.
+- EPD2 on Lagrangian particles smears the contact (width 0.135 / 0.072 at 400 × 20 / 800 × 40 vs 0.030 / 0.021
+  static, 4.5× / 3.4×), VK much less (2×); with the per-velocity flux the Lagrangian contact is as sharp as the static one (0.035 / 0.020 at 400 / 800).
+- Every Lagrangian shock is ahead of the static one: by 0.015 for VK and 0.021 for the patched EPD2 at every N
+  (0.352 … 0.353), as in 1-D; the unpatched EPD2 offset shrinks with N (+0.035 / +0.020 / +0.008 at 200 / 400 / 800),
+  so in 2-D the smeared (more dissipative) EPD2 run moves towards the static shock at this resolution.
 
 ## Conclusions and proposals
 
