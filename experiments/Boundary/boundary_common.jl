@@ -219,3 +219,98 @@ function exact_wedge(params::Dict)
     U₂ = State{4, Float64}(bnd_cons(ρ₂, (q₂ * cos(θ), q₂ * sin(θ)), p₂)...)
     return xt -> (xt[1] <= xc || xt[2] > (xt[1] - xc) * tan(s.β)) ? U₁ : U₂
 end
+
+# -------------------------------------------------------------------------------------------------------------------
+# Tests added 2026-11-13 (retest of HyperCloudCore #45 / HyperCloud #20)
+# -------------------------------------------------------------------------------------------------------------------
+"""
+    bnd_channel_reflection(M₁, θ) -> (; s1, M2, s2, ρ2r, p2r, ρ3r, p3r)
+
+Regular reflection of the oblique shock of a θ ramp at a parallel wall: the incident shock turns the flow by θ (region 2),
+the reflected shock turns it back by θ (region 3, parallel to the wall again). Density and pressure ratios to region 1.
+"""
+function bnd_channel_reflection(M₁, θ; γ = BND_GAMMA)
+    s1 = bnd_oblique_shock(M₁, θ; γ)
+    s2 = bnd_oblique_shock(s1.M2, θ; γ)
+    return (; s1, M2 = s1.M2, s2, ρ2r = s1.ρr, p2r = s1.pr, ρ3r = s1.ρr * s2.ρr, p3r = s1.pr * s2.pr)
+end
+
+"""
+    exact_channel_reflection(params)
+
+Supersonic flow (`:IC_uL`) in a channel of height `:channel_height` over a ramp of `:wedge_angle` degrees from
+x = `:wedge_x`: the incident shock from the corner reflects regularly at the top slip wall (impingement at
+x_i = x_c + H / tan β₁); region 1 ahead of the incident shock, region 2 between the shocks, region 3 behind the
+reflected shock (which leaves the wall at β₂ − θ). Valid upstream of the reflected shock's impact on the ramp.
+"""
+function exact_channel_reflection(params::Dict)
+    ρ₁, u₁, p₁ = _bnd_prim1(Float64.(collect(params[:IC_uL])))
+    θ = deg2rad(Float64(params[:wedge_angle])); xc = Float64(params[:wedge_x]); H = Float64(params[:channel_height])
+    M = u₁ / sqrt(BND_GAMMA * p₁ / ρ₁)
+    r = bnd_channel_reflection(M, θ)
+    β1, β2 = r.s1.β, r.s2.β
+    xi = xc + H / tan(β1)
+    ρ₂, p₂ = ρ₁ * r.ρ2r, p₁ * r.p2r; q₂ = r.M2 * sqrt(BND_GAMMA * p₂ / ρ₂)
+    ρ₃, p₃ = ρ₁ * r.ρ3r, p₁ * r.p3r; q₃ = r.s2.M2 * sqrt(BND_GAMMA * p₃ / ρ₃)
+    U₁ = State{4, Float64}(bnd_cons(ρ₁, (u₁, 0.0), p₁)...)
+    U₂ = State{4, Float64}(bnd_cons(ρ₂, (q₂ * cos(θ), q₂ * sin(θ)), p₂)...)
+    U₃ = State{4, Float64}(bnd_cons(ρ₃, (q₃, 0.0), p₃)...)
+    return xt -> begin
+        x, y = xt[1], xt[2]
+        (x <= xc || y > (x - xc) * tan(β1)) && return U₁
+        (x <= xi || y < H - (x - xi) * tan(β2 - θ)) && return U₂
+        return U₃
+    end
+end
+
+# Potential vortex between two concentric static walls: u_θ = Γ/r, isentropic (p = ρ^γ/γ, c = 1 and ρ = 1 at
+# r = :vortex_rout), the pressure from Bernoulli. A steady solution of the Euler equations; slip walls at both radii.
+function _bnd_vortex(params, x, y)
+    Γ, Ro = Float64(params[:vortex_gamma]), Float64(params[:vortex_rout]); γ = BND_GAMMA
+    r = hypot(x, y); uθ = Γ / r
+    Hb = 1 / (γ - 1) + (Γ / Ro)^2 / 2                  # c² /(γ−1) + u²/2 at the outer wall (c = 1)
+    c2 = (γ - 1) * (Hb - uθ^2 / 2)
+    ρ = c2^(1 / (γ - 1)); p = ρ * c2 / γ
+    return ρ, (-uθ * y / r, uθ * x / r), p
+end
+"""
+    exact_annulus_vortex(params)
+
+The steady potential vortex `u_θ = :vortex_gamma / r` between static walls (isentropic, Bernoulli); the run starts from it.
+"""
+exact_annulus_vortex(params::Dict) = xt -> begin
+    ρ, u, p = _bnd_vortex(params, xt[1], xt[2])
+    State{4, Float64}(bnd_cons(ρ, u, p)...)
+end
+struct BndVortexIC{T} <: HyperCloud.InitialCondition
+    gamma::Float64; rout::Float64
+end
+function (ic::BndVortexIC{T})(pos) where {T}
+    ρ, u, p = _bnd_vortex(Dict(:vortex_gamma => ic.gamma, :vortex_rout => ic.rout), Float64(pos[1]), Float64(pos[2]))
+    return State{4, T}(T.(bnd_cons(ρ, u, p))...)
+end
+HyperCloud.build_ic(::Val{:bnd_vortex}, conf::Dict, ctx::Dict) = BndVortexIC{ctx[:T]}(Float64(conf[:gamma]), Float64(conf[:rout]))
+
+"Complementary error function (Numerical Recipes Chebyshev fit, relative error < 1.2e-7; no extra dependency)."
+function bnd_erfc(x::Real)
+    z = abs(Float64(x)); t = 1 / (1 + z / 2)
+    r = t * exp(-z^2 - 1.26551223 + t * (1.00002368 + t * (0.37409196 + t * (0.09678418 + t * (-0.18628806 +
+        t * (0.27886807 + t * (-1.13520398 + t * (1.48851587 + t * (-0.82215223 + t * 0.17087277)))))))))
+    return x >= 0 ? r : 2 - r
+end
+
+"""
+    exact_stokes_layer(params)
+
+Stokes' first problem: a gas at rest (ρ = 1, θ = 1) above a wall that starts sliding at `:wall_speed` along x at t = 0.
+Near the Euler limit the Navier–Stokes solution u(y, t) = U erfc(y / (2√(νt))) with the BGK viscosity ν = τ p/ρ = τθ
+(`:PDE_tau`); density and temperature stay constant to O(U²). The BGK gas has a velocity slip at the wall of O(Kn).
+"""
+function exact_stokes_layer(params::Dict)
+    U, ν = Float64(params[:wall_speed]), Float64(params[:PDE_tau])
+    return xt -> begin
+        y, t = xt[2], xt[end]
+        u = t > 0 ? U * bnd_erfc(y / (2sqrt(ν * t))) : 0.0
+        State{4, Float64}(bnd_cons(1.0, (u, 0.0), 1.0)...)
+    end
+end

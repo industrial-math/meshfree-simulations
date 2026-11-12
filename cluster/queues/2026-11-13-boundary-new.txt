@@ -1,0 +1,9 @@
+# New boundary tests of 2026-11-13 (B12 channel reflection, B14 BGK Stokes layer, B15 Mach 3 step new vs old walls) on the
+# cluster: B12 at 800 × 240 and B15 on CUDA (A4000), B14 on the CPU partition (2-D BGK, 288 equations per particle).
+gpus=1 gputype=a4000 cpus=8 mem=32 time=300 :: cluster/run_bnd.sh channel_reflection_2d 800,240 cuda Float64
+gpus=1 gputype=a4000 cpus=8 mem=32 time=300 :: cluster/run_bnd.sh mach3step_shape_2d 240,80 cuda Float64,Float32 m3
+gpus=1 gputype=a4000 cpus=8 mem=32 time=300 :: cluster/run_bnd.sh Mach3Step 240,80 cuda Float64,Float32 m3
+gpus=1 gputype=a4000 cpus=8 mem=48 time=600 :: cluster/run_bnd.sh mach3step_shape_2d 480,160 cuda Float64,Float32 m3
+gpus=1 gputype=a4000 cpus=8 mem=48 time=600 :: cluster/run_bnd.sh Mach3Step 480,160 cuda Float64,Float32 m3
+cpus=32 mem=64 time=600 :: cluster/run_bnd.sh bgk_stokes_2d 20,200 cpu Float64
+cpus=32 mem=64 time=600 :: cluster/run_bnd.sh bgk_stokes_2d 40,400 cpu Float64
