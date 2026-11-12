@@ -10,7 +10,7 @@ global_logger(ConsoleLogger(stderr, Logging.Error))
 const ROOT = abspath(joinpath(@__DIR__, ".."))
 set_target_module!(Main); HyperCloud.CONFIG_ROOT_OVERWRITE[] = ROOT
 const SAVE = length(ARGS) >= 1 ? ARGS[1] : "data/bnd"
-const TESTS = length(ARGS) >= 2 ? ARGS[2:end] : ["B1", "B2", "B3", "B4a", "B4b", "B5", "B6", "B7", "B8", "B9", "B10", "B11", "B12", "B13", "B14", "B15"]
+const TESTS = length(ARGS) >= 2 ? ARGS[2:end] : ["B1", "B2", "B3", "B4a", "B4b", "B5", "B6", "B7", "B8", "B9", "B10", "B11", "B12", "B13", "B14", "B15", "B16"]
 const γ = 1.4
 
 const CONFIGS = Dict{String, Any}()
@@ -443,7 +443,7 @@ end
 
 # B13: potential vortex in an annulus
 function annulus_test()
-    name = "annulus_vortex_2d"; c = config_of(name)
+    name = get(ENV, "BND_ANNULUS", "annulus_vortex_2d"); c = config_of(name)
     println("| method | N | L1 ρ | max ρ | L1 u_θ | near walls (3h): max |Δρ| / max |Δu_θ| | bulk: max |Δρ| / max |Δu_θ| |")
     res = Dict{String, Vector{Any}}()
     for m in string.(c.defaults), Ns in ns_list(name)
@@ -530,13 +530,48 @@ function mach3_test()
     end
 end
 
+# B16: 3-D ball, static in a flow vs translating (Galilean), bins in r and the polar angle from the x axis
+function sphere_bins(d, centre; rmin = 0.15, rmax = 0.5, nr = 5, nθ = 12, k = length(d.t))
+    s = zeros(nr, nθ, 2); n = zeros(Int, nr, nθ)
+    for (q, u) in zip(d.x[k], d.u[k])
+        x = q[1] - centre[1]; r = sqrt(x^2 + q[2]^2 + q[3]^2)
+        (r < rmin || r >= rmax) && continue
+        ir = 1 + floor(Int, (r - rmin) / (rmax - rmin) * nr); iθ = clamp(1 + floor(Int, acos(clamp(x / r, -1, 1)) / π * nθ), 1, nθ)
+        ρ, _, pp = prim(u); s[ir, iθ, 1] += ρ; s[ir, iθ, 2] += pp; n[ir, iθ] += 1
+    end
+    return s[:, :, 1] ./ max.(n, 1), s[:, :, 2] ./ max.(n, 1), n
+end
+function ball_test()
+    println("| method | N | rel. difference static vs moving (ρ / p, ball frame, r ∈ [R, R+0.35]) |")
+    for m in string.(config_of("ball_static_3d").defaults)
+        dd = Float64[]
+        for Ns in ns_list("ball_static_3d")
+            ds, ps = load_run("ball_static_3d", m, Ns); dm, pm = load_run("ball_moving_3d", m, Ns)
+            if !(finished(ds, ps) && finished(dm, pm))
+                println("| $m | $(join(Ns, "×")) | **not finished** (static $(finished(ds, ps)), moving $(finished(dm, pm))) |")
+                verdict("B16", "$m $(join(Ns, "×")): runs finished", false); continue
+            end
+            t = dm.t[end]
+            ρa, pa, na = sphere_bins(ds, (0.0, 0.0, 0.0)); ρb, pb, nb = sphere_bins(dm, (0.075 - 0.5t, 0.0, 0.0))
+            ok = (na .> 0) .& (nb .> 0)
+            dρ = mean(abs.(ρa[ok] .- ρb[ok])) / (maximum(ρa[ok]) - minimum(ρa[ok]))
+            dp = mean(abs.(pa[ok] .- pb[ok])) / (maximum(pa[ok]) - minimum(pa[ok]))
+            @printf("| %s | %s | %.3e / %.3e |\n", m, join(Ns, "×"), dρ, dp)
+            push!(dd, max(dρ, dp))
+        end
+        length(dd) >= 2 && verdict("B16", "$m: Galilean difference decreases with N", all(diff(dd) .< 0), join((@sprintf("%.3e", v) for v in dd), " → "))
+        isempty(dd) || verdict("B16", "$m: Galilean difference < 10 % of the perturbation at the finest N (coarse 3-D)", dd[end] < 0.1, @sprintf("%.3e", dd[end]))
+    end
+end
+
 # -------------------------------------------------------------------------------------------------------------------
 # load every config at top level first: their files define the exact solutions, which code compiled before the include
 # could not call (world age)
 for name in ("wall_reflection_1d", "piston_1d", "receding_piston_1d", "acoustic_wall_1d", "oscillating_piston_1d",
              "piston_channel_2d", "wedge_2d", "disc_static_2d", "disc_moving_2d", "disc_rotating_2d", "wall_reflection_3d",
              "bgk_wall_reflection_1d", "freestream_2d", "freestream_3d", "piston_channel_2d_lambda", "channel_reflection_2d",
-             "annulus_vortex_2d", "bgk_stokes_2d", "mach3step_shape_2d", "Mach3Step")
+             "annulus_vortex_2d", "bgk_stokes_2d", "mach3step_shape_2d", "Mach3Step", get(ENV, "BND_ANNULUS", "annulus_vortex_2d"),
+             "ball_static_3d", "ball_moving_3d")
     config_of(name)
 end
 for t in TESTS
@@ -555,6 +590,7 @@ for t in TESTS
     t == "B13" && (header("B13", "potential vortex between curved static walls"); annulus_test())
     t == "B14" && (header("B14", "BGK Stokes layer at a sliding diffuse wall"); stokes_test())
     t == "B15" && (header("B15", "Mach 3 step: new slip walls vs the old custom walls"); mach3_test())
+    t == "B16" && (header("B16", "3-D ball: static vs translating"); ball_test())
     t == "B10" && (header("B10", "free-stream preservation along slip walls"); freestream_test("freestream_2d"); freestream_test("freestream_3d"))
 end
 haskey(ENV, "BND_COMPARE") && compare_runs(ENV["BND_COMPARE"])
