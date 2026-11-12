@@ -1,0 +1,13 @@
+# Boundary tests (experiments/Boundary): CUDA runs in Float64 and Float32 against the local CPU Float64 runs (kernel check,
+# tools/boundary_check.jl with BND_COMPARE=data/bnd_gpu), 3-D at the finer resolutions on the CPU backend.
+gpus=1 cpus=8 mem=32 time=120 :: cluster/run_bnd.sh piston_channel_2d 300,50 cuda Float64,Float32
+gpus=1 cpus=8 mem=32 time=120 :: cluster/run_bnd.sh wedge_2d 200,120 cuda Float64,Float32
+gpus=1 cpus=8 mem=32 time=120 :: cluster/run_bnd.sh disc_static_2d 200,200 cuda Float64,Float32
+gpus=1 cpus=8 mem=32 time=120 :: cluster/run_bnd.sh disc_moving_2d 200,200 cuda Float64,Float32
+gpus=1 cpus=8 mem=32 time=120 :: cluster/run_bnd.sh disc_rotating_2d 200,200 cuda Float64,Float32
+gpus=1 cpus=8 mem=32 time=120 :: cluster/run_bnd.sh freestream_2d 200,50 cuda Float64,Float32
+gpus=1 cpus=8 mem=32 time=180 :: cluster/run_bnd.sh wall_reflection_3d 120,24,24 cuda Float64,Float32
+gpus=1 cpus=8 mem=32 time=120 :: cluster/run_bnd.sh freestream_3d 120,24,24 cuda Float64,Float32
+gpus=1 cpus=8 mem=48 time=300 :: cluster/run_bnd.sh wall_reflection_3d 240,48,48 cuda Float64
+gpus=1 cpus=16 mem=32 time=300 :: cluster/run_bnd.sh wall_reflection_3d 120,24,24 cpu Float64
+gpus=1 cpus=16 mem=32 time=300 :: cluster/run_bnd.sh freestream_3d 120,24,24 cpu Float64
