@@ -22,6 +22,7 @@ function params_of(name, method, Ns)
     c = config_of(name)
     p = HyperCloud.PDEStudioCore.assemble_params(c.shared, c.methods, Symbol(method))
     p[:Grid_Ns] = Tuple(Ns)
+    haskey(ENV, "BND_T") && (p[:T] = ENV["BND_T"] == "Float32" ? Float32 : Float64)   # GPU runs in Float32
     return p
 end
 function load_run(name, method, Ns; save = SAVE)
@@ -192,7 +193,7 @@ end
 # -------------------------------------------------------------------------------------------------------------------
 # B4: smooth acoustics with a static wall (a) and an oscillating piston (b)
 # -------------------------------------------------------------------------------------------------------------------
-function acoustic_test(test, name, amp_key, min_order)
+function acoustic_test(test, name, amp_key, min_order; behind_front = false)
     c = config_of(name)
     println("| method | N | max |p − p_ex| / amplitude | L1 / amplitude |")
     res = Dict{String, Vector{Any}}()
@@ -202,6 +203,9 @@ function acoustic_test(test, name, amp_key, min_order)
         t = d.t[end]; f = exact_of(name, p)
         amp = amp_key == :eps ? p[:IC_eps] : sqrt(γ) * p[:osc_a] * p[:osc_omega]
         x, U, w = xprofile(d, p)
+        if behind_front     # the smooth part of the radiated wave: more than 0.1 behind its front
+            keep = findall(xi -> xi > p[:piston_face] - sqrt(γ) * t + 0.1, x); x, U, w = x[keep], U[keep], w[keep]
+        end
         e = [abs(prim(U[i])[3] - prim(f(SVector(x[i], t)))[3]) / amp for i in eachindex(x)]
         linf, l1 = maximum(e), sum(w .* e)
         @printf("| %s | %d | %.3e | %.3e |\n", m, Ns[1], linf, l1)
@@ -236,7 +240,8 @@ function wedge_test()
         ρ₁, u₁, p₁ = prim(SVector(p[:IC_uL]...)); s = Main.bnd_oblique_shock(u₁[1] / sqrt(γ * p₁ / ρ₁), θ)
         X, Us = d.x[end], d.u[end]
         ramp_y(x) = (x - xc) * tan(θ); shock_y(x) = (x - xc) * tan(s.β)
-        sel = [i for i in eachindex(X) if 0.55 < X[i][1] < 0.85 && ramp_y(X[i][1]) + 0.04 < X[i][2] < shock_y(X[i][1]) - 0.06]
+        # between ramp and shock, away from the corner and from the top outflow, where the shock leaves the domain
+        sel = [i for i in eachindex(X) if 0.45 < X[i][1] < 0.7 && X[i][2] < 0.4 && ramp_y(X[i][1]) + 0.03 < X[i][2] < shock_y(X[i][1]) - 0.04]
         P = [prim(Us[i]) for i in sel]
         ρ2, p2 = mean(first.(P)), mean(last.(P)); ang = mean(q -> atan(q[2][2], q[2][1]), P)
         # shock angle: in horizontal bands y ∈ [0.08, 0.32], the x where ρ crosses (ρ₁ + ρ₂)/2 nearest the exact shock
@@ -367,15 +372,19 @@ function compare_runs(other)
         end
         same = length(dg.x[end]) == length(dc.x[end])
         Δρ, Δp = NaN, NaN
-        if same
-            # match particles by position (the device grid may store them in another order)
-            key(q) = round.(Tuple(q); digits = 6)
-            idx = Dict(key(q) => i for (i, q) in enumerate(dc.x[end]))
-            pairs = [(i, get(idx, key(q), 0)) for (i, q) in enumerate(dg.x[end])]
-            if all(pr -> pr[2] > 0, pairs)
-                Δρ = maximum(abs(dg.u[end][i][1] - dc.u[end][j][1]) for (i, j) in pairs)
-                Δp = maximum(abs(prim(dg.u[end][i])[3] - prim(dc.u[end][j])[3]) for (i, j) in pairs)
-            end
+        # match particles by position (the device grid may store them in another order; Float32 positions agree with
+        # Float64 to ~1e-7, and a Float32 cloud can have a few particles more or less from the snapping)
+        key(q) = round.(Float64.(Tuple(q)); digits = 4)
+        idx = Dict(key(q) => i for (i, q) in enumerate(dc.x[end]))
+        pairs = [(i, get(idx, key(q), 0)) for (i, q) in enumerate(dg.x[end])]
+        pairs = [pr for pr in pairs if pr[2] > 0]
+        if length(pairs) >= 0.99 * length(dc.x[end])
+            dρs = [abs(dg.u[end][i][1] - dc.u[end][j][1]) for (i, j) in pairs]
+            Δρ = maximum(dρs)
+            Δp = maximum(abs(prim(dg.u[end][i])[3] - prim(dc.u[end][j])[3]) for (i, j) in pairs)
+            k = argmax(dρs)
+            println(@sprintf("  info %s %s %s %s: %d matched, mean |Δρ| %.2e, 99th percentile %.2e, max at (%s)", name, m, join(Ns, "×"), T,
+                             length(pairs), mean(dρs), quantile(dρs, 0.99), join((@sprintf("%.3f", v) for v in dc.x[end][pairs[k][2]]), ", ")))
         end
         @printf("| %s | %s | %s | %s | %s | %s | | %d / %d |\n", name, m, join(Ns, "×"), T, isnan(Δρ) ? "particles differ" : @sprintf("%.2e", Δρ),
                 isnan(Δp) ? "–" : @sprintf("%.2e", Δp), length(dc.x[end]), length(dg.x[end]))
@@ -398,7 +407,7 @@ for t in TESTS
     t == "B2"  && (header("B2", "1-D piston driven into a gas at rest"); shock_test("B2", "piston_1d", :piston))
     t == "B3"  && (header("B3", "1-D receding piston (rarefaction)"); rarefaction_test())
     t == "B4a" && (header("B4a", "1-D acoustic pulse reflected by a static slip wall"); acoustic_test("B4a", "acoustic_wall_1d", :eps, 1.5))
-    t == "B4b" && (header("B4b", "1-D oscillating piston (linear acoustics)"); acoustic_test("B4b", "oscillating_piston_1d", :osc, nothing))
+    t == "B4b" && (header("B4b", "1-D oscillating piston (linear acoustics)"); acoustic_test("B4b", "oscillating_piston_1d", :osc, nothing; behind_front = true))
     t == "B5"  && (header("B5", "2-D piston in a channel with slip walls"); shock_test("B5", "piston_channel_2d", :piston; tol_plateau = 0.02))
     t == "B6"  && (header("B6", "2-D Mach 2 flow over a 15° wedge"); wedge_test())
     t == "B7"  && (header("B7", "2-D disc: static vs translating, rotating"); disc_test())

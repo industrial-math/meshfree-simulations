@@ -148,20 +148,21 @@ HyperCloud.build_ic(::Val{:bnd_acoustic}, conf::Dict, ctx::Dict) =
     BndAcousticIC{ctx[:D], ctx[:T]}(ctx[:T](conf[:eps]), ctx[:T](conf[:x0]), ctx[:T](conf[:sigma]))
 
 """
-    oscillating(a, ω, T) -> motion
+    oscillating_from_rest(a, ω, T) -> motion
 
-The 1-D motion `x(t) = a sin(ωt)` (velocity `aω cos(ωt)`) in the float type `T`, for `Moving` pieces in shape strings.
+The 1-D motion `x(t) = −a (1 − cos ωt)` (velocity `−aω sin ωt`, starting from rest, so the radiated wave has no jump at
+its front) in the float type `T`, for `Moving` pieces in shape strings.
 """
-function oscillating(a, ω, ::Type{T}) where {T}
+function oscillating_from_rest(a, ω, ::Type{T}) where {T}
     A, W = T(a), T(ω)
     I1, Z1 = SMatrix{1, 1, T, 1}(one(T)), zero(SMatrix{1, 1, T, 1})
-    return t -> RigidMotion(Space{1, T}(A * sin(W * T(t))), I1, Space{1, T}(A * W * cos(W * T(t))), Z1)
+    return t -> RigidMotion(Space{1, T}(-A * (1 - cos(W * T(t)))), I1, Space{1, T}(-A * W * sin(W * T(t))), Z1)
 end
 
 """
     exact_oscillating_piston(params)
 
-Linear acoustics of a piston face at `x_f + a sin(ωt)` (`:piston_face`, `:osc_a`, `:osc_omega`) on a gas at rest
+Linear acoustics of a piston face at `x_f − a (1 − cos ωt)` (`:piston_face`, `:osc_a`, `:osc_omega`) on a gas at rest
 (ρ₀ = p₀ = 1) on its left: the left-going wave u(x, t) = v_p(t − (x_f − x)/c₀), p' = −ρ₀c₀u, ρ' = p'/c₀², zero ahead of
 the front. Exact up to O(a ω/c₀) (amplitude) and O(a ω/c₀) (the face's displacement, linearised at x_f).
 """
@@ -172,7 +173,7 @@ function exact_oscillating_piston(params::Dict)
     return xt -> begin
         x, t = xt[1], xt[end]
         τ = t - (xf - x) / c₀
-        u = τ > 0 ? a * ω * cos(ω * τ) : 0.0
+        u = τ > 0 ? -a * ω * sin(ω * τ) : 0.0
         p′ = -c₀ * u
         return _bnd_state(D, 1 + p′ / c₀^2, u, 1 + p′)
     end
