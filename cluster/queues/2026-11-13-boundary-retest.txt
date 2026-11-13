@@ -1,0 +1,14 @@
+# Boundary retest on HyperCloudCore e60b0fb / HyperCloud e7c38cc (main_dev, vendor/): the GPU runs of 2026-11-12 plus the
+# moving cases (they crashed on CUDA before #45), the finding-2b probe and the 3-D runs at 120 on the CPU partition.
+gpus=1 gputype=a4000 cpus=4 mem=16 time=30 :: cluster/probe_extrap.sh 0.06
+gpus=1 gputype=a4000 cpus=8 mem=32 time=120 :: cluster/run_bnd.sh piston_channel_2d 300,50 cuda Float64,Float32
+gpus=1 gputype=a4000 cpus=8 mem=32 time=120 :: cluster/run_bnd.sh disc_moving_2d 200,200 cuda Float64,Float32
+gpus=1 gputype=a4000 cpus=8 mem=32 time=120 :: cluster/run_bnd.sh disc_rotating_2d 200,200 cuda Float64,Float32
+gpus=1 gputype=a4000 cpus=8 mem=32 time=120 :: cluster/run_bnd.sh disc_static_2d 200,200 cuda Float64,Float32
+gpus=1 gputype=a4000 cpus=8 mem=32 time=120 :: cluster/run_bnd.sh wedge_2d 200,120 cuda Float64,Float32
+gpus=1 gputype=a4000 cpus=8 mem=32 time=120 :: cluster/run_bnd.sh freestream_2d 200,50 cuda Float64,Float32
+gpus=1 gputype=a4000 cpus=8 mem=32 time=60 :: cluster/run_bnd.sh acoustic_wall_1d 800 cuda Float64
+gpus=1 gputype=a4000 cpus=8 mem=32 time=180 :: cluster/run_bnd.sh wall_reflection_3d 120,24,24 cuda Float64,Float32
+gpus=1 gputype=a4000 cpus=8 mem=32 time=120 :: cluster/run_bnd.sh freestream_3d 120,24,24 cuda Float64,Float32
+cpus=32 mem=64 time=300 :: cluster/run_bnd.sh wall_reflection_3d 120,24,24 cpu Float64
+cpus=32 mem=64 time=300 :: cluster/run_bnd.sh freestream_3d 120,24,24 cpu Float64

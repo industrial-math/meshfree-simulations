@@ -110,6 +110,9 @@ data are uniform: the pulse never gets there) grows ρ = 1.0012 / 1.0045 / 1.028
 the CPU keeps 1.0000000000 (Polyester and KernelAbstractions CPU backends both). A fit of uniform data must return the
 constant, so the device ghost states are wrong. The 2-D outflows with `ExtrapolationBC(1)` on the GPU did not show it
 (uniform free stream with `BoxSlip` exact on the A4000 in Float64), so it seems 1-D specific; not isolated further here
+*[Corrected 2026-11-13: that free stream was not exact; I had read the 4-digit minimum of the run summary. Measured
+directly it deviates by 4·10⁻⁴ at its `ExtrapolationBC` outflow in Float64 (2·10⁻⁷ in Float32), so 2b affects 2-D and
+3-D as well; see reports/2026-11-13-boundary-retest.md, finding 2.]*
 (no GPU in the container).
 
 ### 3. Shape strings with an anonymous function fail (world age)
@@ -155,7 +158,7 @@ Float32 (Simulations PR #19).
 | wedge VK / EPD1 | Float64 | GTX 1070 | 7.7·10⁻³ / 9.3·10⁻³ | 1.2·10⁻³ / 1.1·10⁻³ | physics identical to the CPU (post-shock −0.11 %, β 45.34°); but already 4·10⁻⁴ at t = 0.12 with only 6 % identical particles, more than Float32 |
 | disc static VK / EPD1 | Float64 | A4000 | 6.3·10⁻⁷ / 1.1·10⁻³ | 1.4·10⁻⁸ / 3.7·10⁻⁶ | VK within the criterion; EPD1: MOOD order flips |
 | 3-D reflection VK / EPD1 | Float64 | A30 / A4000 | 6.4·10⁻⁶ / 8.7·10⁻² | 9·10⁻⁷ / 1.3·10⁻³ | EPD1: MOOD flips at the shock |
-| free stream with `BoxSlip` | Float64 / Float32 | A4000 | exact / 2·10⁻⁴ | | Float64 exact (no Float32 arithmetic in the 2-D device path) |
+| free stream with `BoxSlip` | Float64 / Float32 | A4000 | 4.0·10⁻⁴ / 2.4·10⁻⁷ (corrected 2026-11-13; first read as exact) | | the `ExtrapolationBC` outflow, see the retest report |
 | moving pieces | both | A4000, GTX 1070 | crash | | finding 2 |
 | acoustic 1-D | Float64 | A4000 | 0.12 at the outflow particle | | finding 2b |
 
@@ -165,8 +168,8 @@ decisions otherwise; the physics measures agree to the printed digits. The point
 for every shock problem with MOOD and for the broken free streams, which is round-off amplification rather than a kernel
 defect; for Float32 the GPU and CPU clouds differ (the jitter is drawn in Float32), so Float32 is compared against the CPU
 in Float32 (wedge) and by the physics measures. The Float64 wedge on the GTX 1070 drifts from the CPU faster than the Float32
-run does (4·10⁻⁴ at t = 0.12), which fits the old note of a single-precision effect on CUDA in Float64; the free stream on
-the A4000 rules out Float32 arithmetic in the 2-D path, so it may be the GTX 1070 (consumer card) or fused operations.
+run does (4·10⁻⁴ at t = 0.12), which fits the old note of a single-precision effect on CUDA in Float64; *[corrected 2026-11-13: the free stream on the A4000 does not rule anything out, it deviates by 4·10⁻⁴ in Float64;
+the Float64 `ExtrapolationBC` on CUDA is the likely common cause, see the retest report.]*
 The A100 probes (25102778, 25102779) were still pending and are left out.
 
 ## Not covered / left out

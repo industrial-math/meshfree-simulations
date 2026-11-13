@@ -2,7 +2,7 @@
 # them against the exact solutions and prints, per test, a table per method and resolution and a PASS/FAIL line per
 # criterion. The criteria were fixed before the runs (see the report); they are not tuned to the results.
 #     julia --project=env_bnd tools/boundary_check.jl [SAVE_DIR] [TEST ...]       (SAVE_DIR default data/bnd)
-# TEST: B1 B2 B3 B4a B4b B5 B6 B7 B8 B9 B10 (default: all). With BND_COMPARE=<dir> the runs in <dir> (GPU) are compared
+# TEST: B1 … B15 (default: all; B11–B15 added 2026-11-13). With BND_COMPARE=<dir> the runs in <dir> (GPU) are compared
 # with those in SAVE_DIR (CPU Float64) at the resolutions both have.
 using Logging, Printf, Statistics
 using HyperCloud, StaticArrays
@@ -10,12 +10,13 @@ global_logger(ConsoleLogger(stderr, Logging.Error))
 const ROOT = abspath(joinpath(@__DIR__, ".."))
 set_target_module!(Main); HyperCloud.CONFIG_ROOT_OVERWRITE[] = ROOT
 const SAVE = length(ARGS) >= 1 ? ARGS[1] : "data/bnd"
-const TESTS = length(ARGS) >= 2 ? ARGS[2:end] : ["B1", "B2", "B3", "B4a", "B4b", "B5", "B6", "B7", "B8", "B9", "B10"]
+const TESTS = length(ARGS) >= 2 ? ARGS[2:end] : ["B1", "B2", "B3", "B4a", "B4b", "B5", "B6", "B7", "B8", "B9", "B10", "B11", "B12", "B13", "B14", "B15", "B16"]
 const γ = 1.4
 
 const CONFIGS = Dict{String, Any}()
 config_of(name) = get!(CONFIGS, name) do
     c = Base.include(Main, HyperCloud.resolve_config_path(Main, name))
+    c isa Function && (c = Base.invokelatest(c))      # files that end with their config function (Mach3Step)
     c isa SimulationConfig ? c : Base.invokelatest(Main.get_config)
 end
 function params_of(name, method, Ns)
@@ -394,12 +395,183 @@ function compare_runs(other)
     end
 end
 
+
+# -------------------------------------------------------------------------------------------------------------------
+# Tests added 2026-11-13 (retest of HyperCloudCore #45 / HyperCloud #20)
+# -------------------------------------------------------------------------------------------------------------------
+# B11: the shape string with closures must give B5's runs
+function lambda_test()
+    println("| method | N | max |Δρ| lambda vs B5 | particles |")
+    for m in string.(config_of("piston_channel_2d_lambda").defaults), Ns in ns_list("piston_channel_2d_lambda")
+        a, pa = load_run("piston_channel_2d_lambda", m, Ns); b, pb = load_run("piston_channel_2d", m, Ns)
+        if !(finished(a, pa) && finished(b, pb))
+            println("| $m | $(join(Ns, "×")) | **missing/not finished** | |"); verdict("B11", "$m $(join(Ns, "×")): runs finished", false); continue
+        end
+        same = length(a.x[end]) == length(b.x[end])
+        Δ = same ? maximum(abs(a.u[end][i][1] - b.u[end][i][1]) for i in eachindex(a.u[end])) : Inf
+        @printf("| %s | %s | %.2e | %d / %d |\n", m, join(Ns, "×"), Δ, length(a.x[end]), length(b.x[end]))
+        verdict("B11", "$m $(join(Ns, "×")): closures in the shape string give B5's run (|Δρ| ≤ 1e-12)", Δ <= 1e-12, @sprintf("%.2e", Δ))
+    end
+end
+
+# B12: regular shock reflection in a channel
+function channel_test()
+    name = "channel_reflection_2d"; c = config_of(name)
+    println("| method | N | region 2 ρ / p (exact) | region 3 ρ / p / flow angle (exact) |")
+    for m in string.(c.defaults), Ns in ns_list(name)
+        d, p = load_run(name, m, Ns)
+        finished(d, p) || (println("| $m | $(join(Ns, "×")) | **not finished** | |"); verdict("B12", "$m $(join(Ns, "×")): finished", false); continue)
+        θ = deg2rad(p[:wedge_angle]); xc = p[:wedge_x]; H = p[:channel_height]
+        ρ₁, u₁, p₁ = prim(SVector(p[:IC_uL]...)); r = Main.bnd_channel_reflection(u₁[1] / sqrt(γ * p₁ / ρ₁), θ)
+        β1, β2 = r.s1.β, r.s2.β; xi = xc + H / tan(β1)
+        X, U = d.x[end], d.u[end]
+        s2 = [i for i in eachindex(X) if 0.6 < X[i][1] < 0.95 && (X[i][1] - xc) * tan(θ) + 0.04 < X[i][2] < min((X[i][1] - xc) * tan(β1) - 0.04, H - 0.04)]
+        s3 = [i for i in eachindex(X) if xi + 0.2 < X[i][1] < xi + 0.6 && H - (X[i][1] - xi) * tan(β2 - θ) + 0.04 < X[i][2] < H - 0.03]
+        P2 = [prim(U[i]) for i in s2]; P3 = [prim(U[i]) for i in s3]
+        ρ2, p2 = mean(first.(P2)), mean(last.(P2)); ρ3, p3 = mean(first.(P3)), mean(last.(P3)); a3 = mean(q -> atan(q[2][2], q[2][1]), P3)
+        @printf("| %s | %s | %.4f / %.4f (%.4f / %.4f) | %.4f / %.4f / %+.2f° (%.4f / %.4f / 0°) [n = %d, %d] |\n", m, join(Ns, "×"),
+                ρ2, p2, ρ₁ * r.ρ2r, p₁ * r.p2r, ρ3, p3, rad2deg(a3), ρ₁ * r.ρ3r, p₁ * r.p3r, length(s2), length(s3))
+        if Ns == last(filter(n -> load_run(name, m, n)[1] !== nothing, ns_list(name)))   # judge the finest finished resolution
+            verdict("B12", "$m $(join(Ns, "×")): region 2 and 3 states within 2 %, region 3 parallel to the wall (0.5°)",
+                    max(abs(ρ2 / (ρ₁ * r.ρ2r) - 1), abs(p2 / (p₁ * r.p2r) - 1), abs(ρ3 / (ρ₁ * r.ρ3r) - 1), abs(p3 / (p₁ * r.p3r) - 1)) <= 0.02 &&
+                    abs(a3) <= deg2rad(0.5),
+                    @sprintf("ρ2 %+.2f %%, p2 %+.2f %%, ρ3 %+.2f %%, p3 %+.2f %%, angle %+.2f°", 100(ρ2 / (ρ₁ * r.ρ2r) - 1), 100(p2 / (p₁ * r.p2r) - 1),
+                             100(ρ3 / (ρ₁ * r.ρ3r) - 1), 100(p3 / (p₁ * r.p3r) - 1), rad2deg(a3)))
+        end
+    end
+end
+
+# B13: potential vortex in an annulus
+function annulus_test()
+    name = get(ENV, "BND_ANNULUS", "annulus_vortex_2d"); c = config_of(name)
+    println("| method | N | L1 ρ | max ρ | L1 u_θ | near walls (3h): max |Δρ| / max |Δu_θ| | bulk: max |Δρ| / max |Δu_θ| |")
+    res = Dict{String, Vector{Any}}()
+    for m in string.(c.defaults), Ns in ns_list(name)
+        d, p = load_run(name, m, Ns)
+        finished(d, p) || (println("| $m | $(join(Ns, "×")) | **not finished** | | | | |"); push!(get!(res, m, []), (Ns, nothing)); continue)
+        f = exact_of(name, p); t = d.t[end]; h = 2.0 / Ns[1]
+        X, U = d.x[end], d.u[end]
+        er = Float64[]; eu = Float64[]; nearw = Bool[]
+        for (q, u) in zip(X, U)
+            ex = f(SVector(q[1], q[2], t)); r = hypot(q[1], q[2])
+            ρ, v, _ = prim(u); ρe, ve, _ = prim(ex)
+            push!(er, abs(ρ - ρe)); push!(eu, abs((-v[1] * q[2] + v[2] * q[1]) / r - (-ve[1] * q[2] + ve[2] * q[1]) / r))
+            push!(nearw, r < 0.5 + 3h || r > 1 - 3h)
+        end
+        @printf("| %s | %s | %.3e | %.3e | %.3e | %.3e / %.3e | %.3e / %.3e |\n", m, join(Ns, "×"), mean(er), maximum(er), mean(eu),
+                maximum(er[nearw]), maximum(eu[nearw]), maximum(er[.!nearw]), maximum(eu[.!nearw]))
+        push!(get!(res, m, []), (Ns, (; l1 = mean(er), l1u = mean(eu), nw = maximum(eu[nearw]), bulk = maximum(eu[.!nearw]))))
+    end
+    for (m, rows) in sort(collect(res))
+        ok = [r for r in rows if r[2] !== nothing]
+        verdict("B13", "$m: all runs finished", length(ok) == length(rows))
+        length(ok) >= 2 || continue
+        os = [order(ok[i][2].l1, ok[i+1][2].l1, ok[i][1][1], ok[i+1][1][1]) for i in 1:length(ok) - 1]
+        onw = [order(ok[i][2].nw, ok[i+1][2].nw, ok[i][1][1], ok[i+1][1][1]) for i in 1:length(ok) - 1]
+        smooth = occursin("none", m)
+        verdict("B13", "$m: L1(ρ) order ≥ $(smooth ? 1.5 : 1.0) at the finest pair", os[end] >= (smooth ? 1.5 : 1.0),
+                "orders " * join((@sprintf("%.2f", o) for o in os), ", ") * "; near-wall max u_θ orders " * join((@sprintf("%.2f", o) for o in onw), ", "))
+    end
+end
+
+# B14: BGK Stokes layer
+function stokes_test()
+    name = "bgk_stokes_2d"; c = config_of(name)
+    println("| method | N | u at the wall row / U | profile error (RMS over y < 0.2) / U | mass change |")
+    res = Dict{String, Vector{Any}}()
+    for m in string.(c.defaults), Ns in ns_list(name)
+        d, p = load_run(name, m, Ns)
+        finished(d, p) || (println("| $m | $(join(Ns, "×")) | **not finished** | | |"); push!(get!(res, m, []), (Ns, nothing)); continue)
+        f = exact_of(name, p); t = d.t[end]; Uw = p[:wall_speed]; h = 0.5 / Ns[2]
+        X, U = d.x[end], d.u[end]
+        sel = [i for i in eachindex(X) if X[i][2] < 0.2]
+        e = [(U[i][2] / U[i][1] - f(SVector(X[i][1], X[i][2], t))[2]) / Uw for i in sel]
+        wallrow = [U[i][2] / U[i][1] / Uw for i in eachindex(X) if X[i][2] < 0.75h]
+        m0 = sum(u -> u[1], d.u[1]) / length(d.u[1]); m1 = sum(u -> u[1], U) / length(U)
+        @printf("| %s | %s | %.3f | %.3e | %+.2e |\n", m, join(Ns, "×"), mean(wallrow), sqrt(mean(abs2, e)), m1 / m0 - 1)
+        push!(get!(res, m, []), (Ns, (; err = sqrt(mean(abs2, e)))))
+    end
+    for (m, rows) in sort(collect(res))
+        ok = [r for r in rows if r[2] !== nothing]
+        verdict("B14", "$m: all runs finished", length(ok) == length(rows))
+        isempty(ok) && continue
+        es = [r[2].err for r in ok]
+        verdict("B14", "$m: velocity profile within 5 % of U (RMS) at the finest N", es[end] <= 0.05, join((@sprintf("%.3e", v) for v in es), " → "))
+    end
+end
+
+# B15: Mach 3 step, new slip walls vs the old custom walls (experiments/Mach3Step) at the same resolution and method
+function mach3_test()
+    println("| method | N | T | rel. L1 difference of ρ (bins of 1/80) new vs old | max ρ near the step corner new / old |")
+    for (mnew, mold) in (("RK2MUSCL2(VK)", "RK2MUSCL2(VK)"), ("RK3MUSCL3(EPD1)", "RK3MUSCL3(EPD1)")), Ns in ((240, 80), (480, 160)), T in (Float64, Float32)
+        pn = params_of("mach3step_shape_2d", mnew, Ns); pn[:T] = T
+        po = params_of("Mach3Step", mold, Ns); po[:T] = T
+        set_save_path!(joinpath(ROOT, SAVE))
+        (does_sim_data_exist(pn, Val(:raw)) && does_sim_data_exist(po, Val(:raw))) || continue
+        dn = load_sim_data(pn, :raw); do_ = load_sim_data(po, :raw)
+        okn = dn.t[end] >= pn[:tmax] * (1 - 1e-6) && all(u -> all(isfinite, u), dn.u[end])
+        oko = do_.t[end] >= po[:tmax] * (1 - 1e-6) && all(u -> all(isfinite, u), do_.u[end])
+        if !(okn && oko)
+            println("| $mnew | $(join(Ns, "×")) | $T | new finished $okn, old finished $oko | |"); verdict("B15", "$mnew $(join(Ns, "×")) $T: finished", okn); continue
+        end
+        function bins(d)
+            s = zeros(240, 80); n = zeros(Int, 240, 80)
+            for (q, u) in zip(d.x[end], d.u[end])
+                i = clamp(1 + floor(Int, q[1] * 80), 1, 240); j = clamp(1 + floor(Int, q[2] * 80), 1, 80); s[i, j] += u[1]; n[i, j] += 1
+            end
+            return s ./ max.(n, 1), n
+        end
+        (bn, nn), (bo, no) = bins(dn), bins(do_)
+        k = (nn .> 0) .& (no .> 0)
+        rel = mean(abs.(bn[k] .- bo[k])) / mean(bo[k])
+        corner(d) = maximum(u[1] for (q, u) in zip(d.x[end], d.u[end]) if abs(q[1] - 0.6) < 0.05 && abs(q[2] - 0.2) < 0.05)
+        @printf("| %s | %s | %s | %.3e | %.3f / %.3f |\n", mnew, join(Ns, "×"), T, rel, corner(dn), corner(do_))
+        verdict("B15", "$mnew $(join(Ns, "×")) $T: new walls within 5 % of the old (relative L1 of ρ)", rel <= 0.05, @sprintf("%.3e", rel))
+    end
+end
+
+# B16: 3-D ball, static in a flow vs translating (Galilean), bins in r and the polar angle from the x axis
+function sphere_bins(d, centre; rmin = 0.15, rmax = 0.5, nr = 5, nθ = 12, k = length(d.t))
+    s = zeros(nr, nθ, 2); n = zeros(Int, nr, nθ)
+    for (q, u) in zip(d.x[k], d.u[k])
+        x = q[1] - centre[1]; r = sqrt(x^2 + q[2]^2 + q[3]^2)
+        (r < rmin || r >= rmax) && continue
+        ir = 1 + floor(Int, (r - rmin) / (rmax - rmin) * nr); iθ = clamp(1 + floor(Int, acos(clamp(x / r, -1, 1)) / π * nθ), 1, nθ)
+        ρ, _, pp = prim(u); s[ir, iθ, 1] += ρ; s[ir, iθ, 2] += pp; n[ir, iθ] += 1
+    end
+    return s[:, :, 1] ./ max.(n, 1), s[:, :, 2] ./ max.(n, 1), n
+end
+function ball_test()
+    println("| method | N | rel. difference static vs moving (ρ / p, ball frame, r ∈ [R, R+0.35]) |")
+    for m in string.(config_of("ball_static_3d").defaults)
+        dd = Float64[]
+        for Ns in ns_list("ball_static_3d")
+            ds, ps = load_run("ball_static_3d", m, Ns); dm, pm = load_run("ball_moving_3d", m, Ns)
+            if !(finished(ds, ps) && finished(dm, pm))
+                println("| $m | $(join(Ns, "×")) | **not finished** (static $(finished(ds, ps)), moving $(finished(dm, pm))) |")
+                verdict("B16", "$m $(join(Ns, "×")): runs finished", false); continue
+            end
+            t = dm.t[end]
+            ρa, pa, na = sphere_bins(ds, (0.0, 0.0, 0.0)); ρb, pb, nb = sphere_bins(dm, (0.075 - 0.5t, 0.0, 0.0))
+            ok = (na .> 0) .& (nb .> 0)
+            dρ = mean(abs.(ρa[ok] .- ρb[ok])) / (maximum(ρa[ok]) - minimum(ρa[ok]))
+            dp = mean(abs.(pa[ok] .- pb[ok])) / (maximum(pa[ok]) - minimum(pa[ok]))
+            @printf("| %s | %s | %.3e / %.3e |\n", m, join(Ns, "×"), dρ, dp)
+            push!(dd, max(dρ, dp))
+        end
+        length(dd) >= 2 && verdict("B16", "$m: Galilean difference decreases with N", all(diff(dd) .< 0), join((@sprintf("%.3e", v) for v in dd), " → "))
+        isempty(dd) || verdict("B16", "$m: Galilean difference < 10 % of the perturbation at the finest N (coarse 3-D)", dd[end] < 0.1, @sprintf("%.3e", dd[end]))
+    end
+end
+
 # -------------------------------------------------------------------------------------------------------------------
 # load every config at top level first: their files define the exact solutions, which code compiled before the include
 # could not call (world age)
 for name in ("wall_reflection_1d", "piston_1d", "receding_piston_1d", "acoustic_wall_1d", "oscillating_piston_1d",
              "piston_channel_2d", "wedge_2d", "disc_static_2d", "disc_moving_2d", "disc_rotating_2d", "wall_reflection_3d",
-             "bgk_wall_reflection_1d", "freestream_2d", "freestream_3d")
+             "bgk_wall_reflection_1d", "freestream_2d", "freestream_3d", "piston_channel_2d_lambda", "channel_reflection_2d",
+             "annulus_vortex_2d", "bgk_stokes_2d", "mach3step_shape_2d", "Mach3Step", get(ENV, "BND_ANNULUS", "annulus_vortex_2d"),
+             "ball_static_3d", "ball_moving_3d")
     config_of(name)
 end
 for t in TESTS
@@ -413,6 +585,12 @@ for t in TESTS
     t == "B7"  && (header("B7", "2-D disc: static vs translating, rotating"); disc_test())
     t == "B8"  && (header("B8", "3-D shock reflection in a box with slip walls"); shock_test("B8", "wall_reflection_3d", :wall; tol_plateau = 0.02))
     t == "B9"  && (header("B9", "1-D BGK specular reflection vs Euler"); shock_test("B9", "bgk_wall_reflection_1d", :wall; tol_plateau = 0.015))
+    t == "B11" && (header("B11", "closures in shape strings"); lambda_test())
+    t == "B12" && (header("B12", "2-D regular shock reflection in a channel"); channel_test())
+    t == "B13" && (header("B13", "potential vortex between curved static walls"); annulus_test())
+    t == "B14" && (header("B14", "BGK Stokes layer at a sliding diffuse wall"); stokes_test())
+    t == "B15" && (header("B15", "Mach 3 step: new slip walls vs the old custom walls"); mach3_test())
+    t == "B16" && (header("B16", "3-D ball: static vs translating"); ball_test())
     t == "B10" && (header("B10", "free-stream preservation along slip walls"); freestream_test("freestream_2d"); freestream_test("freestream_3d"))
 end
 haskey(ENV, "BND_COMPARE") && compare_runs(ENV["BND_COMPARE"])
