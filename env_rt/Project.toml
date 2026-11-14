@@ -1,0 +1,13 @@
+[deps]
+HyperCloud = "46243fee-3493-4f45-a265-764054f6ddcc"
+HyperCloudCore = "61b85536-db47-4754-9d50-4ccb1001a5ed"
+Logging = "56ddb016-857b-54e1-b83d-db4d58db5568"
+PDEStudioCore = "93766fa7-4b93-4712-aa47-391c0d405e89"
+StaticArrays = "90137ffa-7385-5640-81b9-e52037218182"
+
+# Boundary tests (experiments/Boundary): the unreleased main_dev of HyperCloudCore and HyperCloud, exported into vendor/
+# (`git archive <commit>`, the commit in vendor/*/COMMIT; untracked, synced to the cluster with the project: the Forgejo
+# repos are private and their main_dev is not mirrored to GitHub, so the cluster cannot install it from a URL).
+[sources]
+HyperCloudCore = {path = "../vendor_rt/HyperCloudCore.jl"}
+HyperCloud = {path = "../vendor_rt/HyperCloud.jl"}

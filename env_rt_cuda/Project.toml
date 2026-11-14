@@ -1,0 +1,20 @@
+[deps]
+CUDACore = "bd0ed864-bdfe-4181-a5ed-ce625a5fdea2"
+HyperCloud = "46243fee-3493-4f45-a265-764054f6ddcc"
+HyperCloudCore = "61b85536-db47-4754-9d50-4ccb1001a5ed"
+Logging = "56ddb016-857b-54e1-b83d-db4d58db5568"
+PDEStudioCore = "93766fa7-4b93-4712-aa47-391c0d405e89"
+StaticArrays = "90137ffa-7385-5640-81b9-e52037218182"
+
+# env_bnd_cuda on the fix branches (vendor_rt/: working-tree copies of claude/retest-fixes and claude/walls-retest).
+[sources]
+CUDACore = {url = "https://github.com/JuliaGPU/CUDA.jl", rev = "main", subdir = "CUDACore"}
+HyperCloudCore = {path = "../vendor_rt/HyperCloudCore.jl"}
+HyperCloud = {path = "../vendor_rt/HyperCloud.jl"}
+
+# Preferences only apply to packages listed in the environment, hence the [extras] entry.
+[extras]
+CUDA_Runtime_jll = "76a88914-d11a-5bdc-97e0-2f5a05c973a2"
+
+[preferences.CUDA_Runtime_jll]
+version = "12.9"
