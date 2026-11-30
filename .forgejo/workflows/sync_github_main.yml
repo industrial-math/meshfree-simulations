@@ -8,7 +8,7 @@
 #
 # Setup:
 # 1. The GitHub repository has the same name as this one and belongs to the owner in
-#    the variable GH_MIRROR_OWNER (e.g. industrial-mathematics-group).
+#    the variable GH_MIRROR_OWNER (e.g. industrial-math).
 # 2. The secret BOT_PAT is the action bot's Forgejo token; it needs write access to
 #    this repository ("write:repository").
 # 3. Protect `main` on Forgejo so that only the bot may push to it.
